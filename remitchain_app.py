@@ -59,7 +59,8 @@ WORLD_AVERAGE = 6.36  # global average cost, all providers (Q3 2025)
 # Xtra's own costs (sample values for the demo)
 XTRA_SERVICE_FEE = 0.015   # 1.5% service fee (standard plan)
 XTRA_PLUS_SERVICE_FEE = 0.005  # 0.5% service fee for Xtra Plus members
-XTRA_PLUS_PRICE_EUR = 2.99  # Xtra Plus monthly subscription
+XTRA_PLUS_PRICE_EUR = 4.99  # Xtra Plus monthly subscription
+XTRA_PLUS_CAP_EUR = 2000    # Plus rate applies to the first €2,000 sent each month
 XTRA_FX_MARGIN = 0.005     # 0.5% exchange-rate margin
 XTRA_NETWORK_FEE_USD = 0.05  # blockchain network fee
 
@@ -135,9 +136,10 @@ def risk_report(history):
 # ---------------------------------------------------------------------------
 # 3. Cost calculations
 # ---------------------------------------------------------------------------
-def xtra_quote(amount, mid, usd_to_from, plus=False):
+def xtra_quote(amount, mid, usd_to_from, plus_share=0.0):
     """Fee (in sender currency) and amount received with Xtra."""
-    service = XTRA_PLUS_SERVICE_FEE if plus else XTRA_SERVICE_FEE
+    # plus_share = part of this amount covered by the Xtra Plus monthly allowance (0 to 1)
+    service = XTRA_SERVICE_FEE - plus_share * (XTRA_SERVICE_FEE - XTRA_PLUS_SERVICE_FEE)
     fee = amount * service + XTRA_NETWORK_FEE_USD * usd_to_from
     received = max(amount - fee, 0) * mid * (1 - XTRA_FX_MARGIN)
     return fee, received
@@ -391,8 +393,24 @@ st.caption(f"🟢 Live rate: **1 {FROM_CUR} = {MID:,.4f} {TO_CUR}** · last upda
            "[Exchange Rate API](https://www.exchangerate-api.com)")
 
 PLUS = st.toggle(f"💎 I'm an **Xtra Plus** member (€{XTRA_PLUS_PRICE_EUR}/month): "
-                 "total cost drops from about 2% to about 1%")
+                 f"about 1% total cost on up to €{XTRA_PLUS_CAP_EUR:,} a month instead of about 2%")
 PLAN = "Xtra Plus" if PLUS else "Xtra"
+if "plus_used_eur" not in st.session_state:
+    st.session_state.plus_used_eur = 0.0
+PLUS_LEFT_EUR = max(XTRA_PLUS_CAP_EUR - st.session_state.plus_used_eur, 0.0)
+
+
+def plus_share(amount_from):
+    """Share of a transfer that still fits in this month's €2,000 Xtra Plus allowance."""
+    amount_eur = amount_from * cross_rate(RATES, FROM_CUR, "EUR")
+    if not PLUS or amount_eur <= 0:
+        return 0.0
+    return min(PLUS_LEFT_EUR / amount_eur, 1.0)
+
+
+if PLUS:
+    st.caption(f"💎 Xtra Plus allowance left this month: **€{PLUS_LEFT_EUR:,.2f}** of "
+               f"€{XTRA_PLUS_CAP_EUR:,}. Above that, the normal fee applies.")
 
 tab1, tab2, tab3, tab4 = st.tabs(["1. Compare", "2. Send", "3. Check", "4. FX risk"])
 
@@ -403,7 +421,7 @@ with tab1:
     st.header("How much will your family receive?")
     amount = st.number_input(f"Amount to send ({FROM_CUR})", min_value=1.0, value=300.0, step=10.0)
 
-    fee, xtra_received = xtra_quote(amount, MID, USD_TO_FROM, PLUS)
+    fee, xtra_received = xtra_quote(amount, MID, USD_TO_FROM, plus_share(amount))
     xtra_cost = (1 - xtra_received / (amount * MID)) * 100
     avg_received = competitor_received(amount, MID, WORLD_AVERAGE)
 
@@ -429,7 +447,8 @@ with tab1:
     st.bar_chart(table.set_index("Option")[f"Family receives ({TO_CUR})"], horizontal=True)
     st.caption(f"Xtra pricing: {XTRA_SERVICE_FEE:.1%} service fee + {XTRA_FX_MARGIN:.1%} exchange margin + "
                f"${XTRA_NETWORK_FEE_USD} network fee (about 2% in total). Xtra Plus: €{XTRA_PLUS_PRICE_EUR}/month "
-               f"for a {XTRA_PLUS_SERVICE_FEE:.1%} service fee (about 1% in total). Plus pays for itself once "
+               f"for a {XTRA_PLUS_SERVICE_FEE:.1%} service fee (about 1% in total) on up to €{XTRA_PLUS_CAP_EUR:,} "
+               f"sent each month. Plus pays for itself once "
                f"you send more than about €{XTRA_PLUS_PRICE_EUR / (XTRA_SERVICE_FEE - XTRA_PLUS_SERVICE_FEE):,.0f} a month.")
 
     st.subheader("🕒 Time and markets right now")
@@ -524,7 +543,8 @@ with tab2:
                 for e in errors:
                     st.error(e)
             else:
-                fee, received = xtra_quote(send_amount, MID, USD_TO_FROM, PLUS)
+                share = plus_share(send_amount)
+                fee, received = xtra_quote(send_amount, MID, USD_TO_FROM, share)
                 extra = received - competitor_received(send_amount, MID, WORLD_AVERAGE)
                 saved_from = extra / MID
                 ledger = st.session_state.ledger
@@ -559,6 +579,7 @@ with tab2:
                 record["Fingerprint"] = fingerprint(record)
                 ledger.append(record)
                 st.session_state.balance_eur -= amount_eur
+                st.session_state.plus_used_eur += amount_eur * share
                 total_saved = sum(r["_saved_eur"] for r in ledger) * cross_rate(RATES, "EUR", FROM_CUR)
                 st.balloons()
                 st.success(f"✅ Done! **{r_name}** receives **{record['Amount received']}** in under a "
