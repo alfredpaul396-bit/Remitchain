@@ -57,7 +57,9 @@ COMPETITORS = {
 WORLD_AVERAGE = 6.36  # global average cost, all providers (Q3 2025)
 
 # Xtra's own costs (sample values for the demo)
-XTRA_SERVICE_FEE = 0.003   # 0.3% service fee
+XTRA_SERVICE_FEE = 0.015   # 1.5% service fee (standard plan)
+XTRA_PLUS_SERVICE_FEE = 0.005  # 0.5% service fee for Xtra Plus members
+XTRA_PLUS_PRICE_EUR = 2.99  # Xtra Plus monthly subscription
 XTRA_FX_MARGIN = 0.005     # 0.5% exchange-rate margin
 XTRA_NETWORK_FEE_USD = 0.05  # blockchain network fee
 
@@ -133,9 +135,10 @@ def risk_report(history):
 # ---------------------------------------------------------------------------
 # 3. Cost calculations
 # ---------------------------------------------------------------------------
-def xtra_quote(amount, mid, usd_to_from):
+def xtra_quote(amount, mid, usd_to_from, plus=False):
     """Fee (in sender currency) and amount received with Xtra."""
-    fee = amount * XTRA_SERVICE_FEE + XTRA_NETWORK_FEE_USD * usd_to_from
+    service = XTRA_PLUS_SERVICE_FEE if plus else XTRA_SERVICE_FEE
+    fee = amount * service + XTRA_NETWORK_FEE_USD * usd_to_from
     received = max(amount - fee, 0) * mid * (1 - XTRA_FX_MARGIN)
     return fee, received
 
@@ -387,6 +390,10 @@ st.caption(f"🟢 Live rate: **1 {FROM_CUR} = {MID:,.4f} {TO_CUR}** · last upda
            f"next update {NEXT_UPDATE} · Rates by "
            "[Exchange Rate API](https://www.exchangerate-api.com)")
 
+PLUS = st.toggle(f"💎 I'm an **Xtra Plus** member (€{XTRA_PLUS_PRICE_EUR}/month): "
+                 "total cost drops from about 2% to about 1%")
+PLAN = "Xtra Plus" if PLUS else "Xtra"
+
 tab1, tab2, tab3, tab4 = st.tabs(["1. Compare", "2. Send", "3. Check", "4. FX risk"])
 
 # ---------------------------------------------------------------------------
@@ -396,7 +403,7 @@ with tab1:
     st.header("How much will your family receive?")
     amount = st.number_input(f"Amount to send ({FROM_CUR})", min_value=1.0, value=300.0, step=10.0)
 
-    fee, xtra_received = xtra_quote(amount, MID, USD_TO_FROM)
+    fee, xtra_received = xtra_quote(amount, MID, USD_TO_FROM, PLUS)
     xtra_cost = (1 - xtra_received / (amount * MID)) * 100
     avg_received = competitor_received(amount, MID, WORLD_AVERAGE)
 
@@ -407,7 +414,7 @@ with tab1:
                      f"Family receives ({TO_CUR})": round(received, 2),
                      f"Your Xtra ({TO_CUR})": round(xtra_received - received, 2),
                      "Delivery time": c["time"]})
-    rows.append({"Option": "Xtra", "Total cost": f"{xtra_cost:.2f}%",
+    rows.append({"Option": PLAN, "Total cost": f"{xtra_cost:.2f}%",
                  f"Family receives ({TO_CUR})": round(xtra_received, 2),
                  f"Your Xtra ({TO_CUR})": 0.0,
                  "Delivery time": "Under 1 minute"})
@@ -420,6 +427,10 @@ with tab1:
 
     st.dataframe(table, hide_index=True, use_container_width=True)
     st.bar_chart(table.set_index("Option")[f"Family receives ({TO_CUR})"], horizontal=True)
+    st.caption(f"Xtra pricing: {XTRA_SERVICE_FEE:.1%} service fee + {XTRA_FX_MARGIN:.1%} exchange margin + "
+               f"${XTRA_NETWORK_FEE_USD} network fee (about 2% in total). Xtra Plus: €{XTRA_PLUS_PRICE_EUR}/month "
+               f"for a {XTRA_PLUS_SERVICE_FEE:.1%} service fee (about 1% in total). Plus pays for itself once "
+               f"you send more than about €{XTRA_PLUS_PRICE_EUR / (XTRA_SERVICE_FEE - XTRA_PLUS_SERVICE_FEE):,.0f} a month.")
 
     st.subheader("🕒 Time and markets right now")
     left, right = st.columns(2)
@@ -513,7 +524,7 @@ with tab2:
                 for e in errors:
                     st.error(e)
             else:
-                fee, received = xtra_quote(send_amount, MID, USD_TO_FROM)
+                fee, received = xtra_quote(send_amount, MID, USD_TO_FROM, PLUS)
                 extra = received - competitor_received(send_amount, MID, WORLD_AVERAGE)
                 saved_from = extra / MID
                 ledger = st.session_state.ledger
@@ -528,6 +539,7 @@ with tab2:
                     "Sender": sender_name.strip(),
                     "From": country_label(FROM),
                     "Amount sent": money(send_amount, FROM_CUR),
+                    "Plan": PLAN,
                     "Fee": money(fee, FROM_CUR),
                     "Rate": f"1 {FROM_CUR} = {MID * (1 - XTRA_FX_MARGIN):,.4f} {TO_CUR}",
                     "Recipient": r_name.strip(),
