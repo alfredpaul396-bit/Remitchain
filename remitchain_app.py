@@ -527,7 +527,7 @@ with tab2:
                         values[f] = st.text_input(f, key=f"{prefix}_{f}")
 
             st.markdown("**4. Amount**")
-            send_amount = st.number_input(f"Amount ({FROM_CUR})", min_value=1.0, value=200.0, step=10.0)
+            send_amount = st.number_input(f"Amount ({FROM_CUR})", min_value=1.0, value=300.0, step=10.0)
             submitted = st.form_submit_button("🚀 Send now", type="primary")
 
         if submitted:
